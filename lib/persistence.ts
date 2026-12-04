@@ -25,6 +25,7 @@ export const DEFAULT_SETTINGS: Settings = {
   highlightErrors: true,
   autoErase: true,
   undoEnabled: true,
+  highlightPeers: true,
 };
 
 function ls(): Storage | null {
@@ -190,6 +191,8 @@ export function loadSettings(): Settings {
         typeof parsed.highlightErrors === 'boolean' ? parsed.highlightErrors : true,
       autoErase: typeof parsed.autoErase === 'boolean' ? parsed.autoErase : true,
       undoEnabled: typeof parsed.undoEnabled === 'boolean' ? parsed.undoEnabled : true,
+      highlightPeers:
+        typeof parsed.highlightPeers === 'boolean' ? parsed.highlightPeers : true,
     };
   } catch {
     return { ...DEFAULT_SETTINGS };

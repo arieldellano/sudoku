@@ -1,11 +1,10 @@
 'use client';
 
 // The row, column and box highlight of the selection, drawn as three bands
-// laid over the board that slide from the previous selection to the next.
+// under the board's cells that slide from the previous selection to the next.
 // Each band is made of cell-shaped tiles laid out like the board's own cells,
-// so the gaps and box dividers stay dark under it. The bands are a translucent
-// tint; digits, notes, the selected cell and error cells sit above them (see
-// the .bands rules in globals.css).
+// so the gaps and box dividers stay dark. The bands show through the cells'
+// translucent backgrounds (see the .bands rules in globals.css).
 
 import { useState } from 'react';
 
@@ -17,7 +16,7 @@ interface SelectionBandsProps {
 
 // Offset of row/column `i` from the board's edge: cells plus 2px gaps, plus
 // the extra 2px of each box divider before it.
-function offset(i: number, cellPx: number) {
+export function offset(i: number, cellPx: number) {
   return i * (cellPx + 2) + Math.floor(i / 3) * 2;
 }
 

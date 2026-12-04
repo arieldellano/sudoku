@@ -58,8 +58,10 @@ export interface UseGame {
   highlightErrors: boolean;
   autoErase: boolean;
   undoEnabled: boolean;
+  highlightPeers: boolean;
   canUndo: boolean;
   newGame: (difficulty: DifficultyName) => void;
+  chooseDifficulty: (difficulty: DifficultyName) => void;
   startCustom: (givens: number) => void;
   select: (idx: number | null) => void;
   inputDigit: (digit: number) => void;
@@ -76,6 +78,7 @@ export interface UseGame {
   setHighlightErrors: (value: boolean) => void;
   setAutoErase: (value: boolean) => void;
   setUndoEnabled: (value: boolean) => void;
+  setHighlightPeers: (value: boolean) => void;
   refreshBest: () => void;
 }
 
@@ -100,6 +103,7 @@ export function useGame(): UseGame {
   const [highlightErrors, setHighlightErrorsState] = useState(true);
   const [autoErase, setAutoEraseState] = useState(true);
   const [undoEnabled, setUndoEnabledState] = useState(true);
+  const [highlightPeers, setHighlightPeersState] = useState(true);
   const [canUndo, setCanUndo] = useState(false);
 
   // Refs so the stable action callbacks always see the latest values.
@@ -117,6 +121,8 @@ export function useGame(): UseGame {
   defaultDifficultyRef.current = defaultDifficulty;
   const undoEnabledRef = useRef(undoEnabled);
   undoEnabledRef.current = undoEnabled;
+  const highlightPeersRef = useRef(highlightPeers);
+  highlightPeersRef.current = highlightPeers;
   const pendingRecordRef = useRef(pendingRecord);
   pendingRecordRef.current = pendingRecord;
   // Undo stack of pre-move snapshots. In-memory only: a reload restores the
@@ -157,6 +163,7 @@ export function useGame(): UseGame {
       highlightErrors: highlightErrorsRef.current,
       autoErase: autoEraseRef.current,
       undoEnabled: undoEnabledRef.current,
+      highlightPeers: highlightPeersRef.current,
     });
   }, []);
 
@@ -177,6 +184,8 @@ export function useGame(): UseGame {
     autoEraseRef.current = settings.autoErase;
     setUndoEnabledState(settings.undoEnabled);
     undoEnabledRef.current = settings.undoEnabled;
+    setHighlightPeersState(settings.highlightPeers);
+    highlightPeersRef.current = settings.highlightPeers;
     setPlayerNameState(loadPlayerName());
 
     // Only restore a board the player has actually engaged with (a move made).
@@ -340,11 +349,32 @@ export function useGame(): UseGame {
     [apply, resetHistory]
   );
 
+  // Picking a difficulty (the bar, or a custom game) also makes it the
+  // default, so a reload deals the next board at the level the player last
+  // chose. Restarting the current board doesn't count as picking.
+  const rememberDifficulty = useCallback(
+    (difficulty: DifficultyName) => {
+      if (defaultDifficultyRef.current === difficulty) return;
+      defaultDifficultyRef.current = difficulty;
+      setDefaultDifficultyState(difficulty);
+      persistSettings();
+    },
+    [persistSettings]
+  );
+
   const newGame = useCallback(
     (difficulty: DifficultyName) => {
       startBoard(difficulty, getConfig(difficulty, customRef.current));
     },
     [startBoard]
+  );
+
+  const chooseDifficulty = useCallback(
+    (difficulty: DifficultyName) => {
+      rememberDifficulty(difficulty);
+      newGame(difficulty);
+    },
+    [rememberDifficulty, newGame]
   );
 
   const startCustom = useCallback(
@@ -353,16 +383,18 @@ export function useGame(): UseGame {
       saveCustomConfig(cfg);
       customRef.current = cfg;
       setCustom(cfg);
+      rememberDifficulty('custom');
       startBoard('custom', cfg);
     },
-    [startBoard]
+    [rememberDifficulty, startBoard]
   );
 
   const select = useCallback(
     (idx: number | null) => {
       const prev = stateRef.current;
-      if (prev.won || prev.selection === idx) return;
-      apply(setSelection(prev, idx));
+      if (prev.won) return;
+      // Clicking the selected cell again clears the selection.
+      apply(setSelection(prev, prev.selection === idx ? null : idx));
     },
     [apply]
   );
@@ -532,6 +564,15 @@ export function useGame(): UseGame {
     [persistSettings, resetHistory]
   );
 
+  const setHighlightPeers = useCallback(
+    (value: boolean) => {
+      highlightPeersRef.current = value;
+      setHighlightPeersState(value);
+      persistSettings();
+    },
+    [persistSettings]
+  );
+
   // Re-read the best time for the current difficulty (e.g. after clearing records).
   const refreshBest = useCallback(() => {
     setBestState(getBest(stateRef.current.difficulty, customRef.current));
@@ -550,10 +591,12 @@ export function useGame(): UseGame {
     highlightErrors,
     autoErase,
     undoEnabled,
+    highlightPeers,
     canUndo,
     pendingRecord,
     playerName,
     newGame,
+    chooseDifficulty,
     startCustom,
     select,
     inputDigit,
@@ -570,6 +613,7 @@ export function useGame(): UseGame {
     setHighlightErrors,
     setAutoErase,
     setUndoEnabled,
+    setHighlightPeers,
     refreshBest,
   };
 }

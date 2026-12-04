@@ -119,7 +119,7 @@ export function Sudoku() {
     statusClass = '';
   }
 
-  const onSelect = useCallback((d: DifficultyName) => game.newGame(d), [game]);
+  const onSelect = useCallback((d: DifficultyName) => game.chooseDifficulty(d), [game]);
 
   return (
     <>
@@ -145,6 +145,7 @@ export function Sudoku() {
             fontSize={fontSize}
             noteSize={noteSize}
             dealing={dealing}
+            highlightPeers={game.highlightPeers}
             onSelect={game.select}
             onNote={game.noteDigit}
             onDealEnd={endDeal}
@@ -192,12 +193,14 @@ export function Sudoku() {
         highlightErrors={game.highlightErrors}
         autoErase={game.autoErase}
         undoEnabled={game.undoEnabled}
+        highlightPeers={game.highlightPeers}
         onClose={() => setOptionsOpen(false)}
         onChangeDefault={game.setDefaultDifficulty}
         onToggleSound={game.toggleMute}
         onToggleHighlight={game.setHighlightErrors}
         onToggleAutoErase={game.setAutoErase}
         onToggleUndo={game.setUndoEnabled}
+        onToggleHighlightPeers={game.setHighlightPeers}
         onRecordsCleared={game.refreshBest}
       />
       <RecordModal

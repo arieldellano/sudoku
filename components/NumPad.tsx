@@ -33,8 +33,9 @@ export function NumPad({
   rootRef,
 }: NumPadProps) {
   // How many of each digit are correctly on the board — wrong entries are
-  // not "placed", so the remaining count stays true to the goal. Keys stay
-  // enabled (the keyboard is unrestricted too); the count is floored at 0.
+  // not "placed", so the remaining count stays true to the goal. A digit's
+  // key is disabled once all nine are correctly placed (the keyboard stays
+  // unrestricted); the count is floored at 0.
   const counts = useMemo(() => {
     const c = new Array<number>(10).fill(0);
     for (let i = 0; i < 81; i++) {
@@ -55,9 +56,9 @@ export function NumPad({
               key={d}
               type="button"
               className="pad-digit"
-              disabled={won}
+              disabled={won || left === 0}
               onClick={() => onDigit(d)}
-              aria-label={`Digit ${d}, ${left} remaining`}
+              aria-label={left === 0 ? `Digit ${d}, all placed` : `Digit ${d}, ${left} remaining`}
             >
               <span className="pad-num">{d}</span>
               <span className="pad-left">{left}</span>

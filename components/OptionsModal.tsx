@@ -19,12 +19,14 @@ interface OptionsModalProps {
   highlightErrors: boolean;
   autoErase: boolean;
   undoEnabled: boolean;
+  highlightPeers: boolean;
   onClose: () => void;
   onChangeDefault: (difficulty: DifficultyName) => void;
   onToggleSound: () => void;
   onToggleHighlight: (value: boolean) => void;
   onToggleAutoErase: (value: boolean) => void;
   onToggleUndo: (value: boolean) => void;
+  onToggleHighlightPeers: (value: boolean) => void;
   onRecordsCleared: () => void;
 }
 
@@ -45,12 +47,14 @@ export function OptionsModal({
   highlightErrors,
   autoErase,
   undoEnabled,
+  highlightPeers,
   onClose,
   onChangeDefault,
   onToggleSound,
   onToggleHighlight,
   onToggleAutoErase,
   onToggleUndo,
+  onToggleHighlightPeers,
   onRecordsCleared,
 }: OptionsModalProps) {
   const [records, setRecords] = useState<Record<string, BestRecord | null>>({});
@@ -131,6 +135,18 @@ export function OptionsModal({
             <small>Placement, notes and win cues</small>
           </div>
           <Toggle checked={!muted} onChange={onToggleSound} label="Sound" />
+        </div>
+
+        <div className="opt-row">
+          <div className="opt-label">
+            <span>Highlight row, column &amp; box</span>
+            <small>Shade the selected cell&rsquo;s row, column and box</small>
+          </div>
+          <Toggle
+            checked={highlightPeers}
+            onChange={onToggleHighlightPeers}
+            label="Highlight row, column and box"
+          />
         </div>
 
         <div className="opt-row">

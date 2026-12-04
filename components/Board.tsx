@@ -7,14 +7,18 @@
 // assistive tech as a grid — rows and gridcells, with the selected cell
 // marked aria-selected.
 //
-// Input: tap/click selects. Right-click — or a long touch-press — toggles a
+// Completing a row, column or box plays a burst over it (UnitBursts).
+//
+// Input: tap/click selects; tapping the selected cell again clears it.
+// Clicking a cell that holds a digit wiggles every cell with that digit. Right-click — or a long touch-press — toggles a
 // pencil note for the last-used digit.
 
-import { useCallback, useMemo, useRef } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { GameState } from '@/lib/types';
 import { boxOf } from '@/lib/generator';
 import { Cell } from './Cell';
 import { SelectionBands } from './SelectionBands';
+import { UnitBursts } from './UnitBursts';
 
 interface BoardProps {
   state: GameState;
@@ -22,6 +26,7 @@ interface BoardProps {
   fontSize: number;
   noteSize: number;
   dealing: boolean;
+  highlightPeers: boolean;
   onSelect: (idx: number) => void;
   onNote: (idx: number) => void;
   onDealEnd: () => void;
@@ -29,12 +34,48 @@ interface BoardProps {
 
 const LONG_PRESS_MS = 400;
 
+// The matching cells grow with a slight wiggle, overshoot small, and settle
+// back to their size. Raised above their neighbours while they're bigger.
+// They all start together, but each cell gets its own random tilt direction
+// and amount, peak size and speed, so they don't move in lockstep.
+function randomWiggle(): { keyframes: Keyframe[]; options: KeyframeAnimationOptions } {
+  const rand = (min: number, max: number) => min + Math.random() * (max - min);
+  const dir = Math.random() < 0.5 ? -1 : 1;
+  const tilt = rand(2.5, 6);
+  const grow = rand(1.1, 1.18);
+  const frame = (scale: number, deg: number, offset?: number): Keyframe => ({
+    transform: `scale(${scale.toFixed(3)}) rotate(${deg.toFixed(2)}deg)`,
+    zIndex: 2,
+    ...(offset === undefined ? {} : { offset }),
+  });
+  return {
+    keyframes: [
+      frame(1, 0),
+      frame(grow, dir * tilt, rand(0.25, 0.35)),
+      frame(rand(0.92, 0.96), -dir * tilt * rand(0.5, 0.8), rand(0.5, 0.6)),
+      frame(rand(1.02, 1.05), dir * tilt * rand(0.2, 0.35), rand(0.74, 0.82)),
+      frame(1, 0),
+    ],
+    options: { duration: rand(340, 440), easing: 'ease-in-out' },
+  };
+}
+// The digit grows on top of the cell's own scale, in step with it, so it
+// visibly swells with the box (about 1.35x at the peak).
+const DIGIT_GROW: Keyframe[] = [
+  { transform: 'scale(1)' },
+  { transform: 'scale(1.18)', offset: 0.3 },
+  { transform: 'scale(0.96)', offset: 0.55 },
+  { transform: 'scale(1.04)', offset: 0.78 },
+  { transform: 'scale(1)' },
+];
+
 export function Board({
   state,
   cellPx,
   fontSize,
   noteSize,
   dealing,
+  highlightPeers,
   onSelect,
   onNote,
   onDealEnd,
@@ -42,6 +83,22 @@ export function Board({
   // Long-press (touch) note toggle: one shared timer; the click that follows a
   // long press is swallowed so it doesn't also select.
   const pressTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const boardRef = useRef<HTMLDivElement>(null);
+  const stateRef = useRef(state);
+  stateRef.current = state;
+  // Bumped by a click that selects a cell holding a digit; the effect below
+  // then wiggles the matching cells once they have their match class.
+  const [bounceNonce, setBounceNonce] = useState(0);
+
+  useEffect(() => {
+    if (bounceNonce === 0 || !boardRef.current) return;
+    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    boardRef.current.querySelectorAll<HTMLElement>('.cell.match').forEach((el) => {
+      const { keyframes, options } = randomWiggle();
+      el.animate(keyframes, options);
+      el.querySelector('.num')?.animate(DIGIT_GROW, { duration: 460, easing: 'ease-in-out' });
+    });
+  }, [bounceNonce]);
   const pressFired = useRef(false);
 
   const cancelPress = useCallback(() => {
@@ -73,7 +130,11 @@ export function Board({
         return;
       }
       onDealEnd();
+      const s = stateRef.current;
+      const deselect = s.selection === idx;
+      const value = s.grid[Math.floor(idx / 9)][idx % 9].value;
       onSelect(idx);
+      if (!deselect && value !== 0 && !s.won) setBounceNonce((n) => n + 1);
     },
     [onDealEnd, onSelect]
   );
@@ -141,6 +202,7 @@ export function Board({
   return (
     <div className="board-container">
       <div
+        ref={boardRef}
         className={'board' + (dealing ? ' dealing' : '')}
         role="grid"
         aria-label="Sudoku board"
@@ -155,7 +217,8 @@ export function Board({
         }
       >
         {rows}
-        <SelectionBands selection={state.selection} cellPx={cellPx} hidden={dealing} />
+        <SelectionBands selection={state.selection} cellPx={cellPx} hidden={dealing || !highlightPeers} />
+        <UnitBursts state={state} cellPx={cellPx} />
       </div>
     </div>
   );

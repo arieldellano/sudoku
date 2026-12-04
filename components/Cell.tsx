@@ -51,6 +51,7 @@ function CellImpl({
   if (boxRight) cls.push('box-right');
   if (cell.given) cls.push('given');
   else if (cell.value !== 0) cls.push('value');
+  else cls.push('empty');
   if (cell.wrong) cls.push('wrong-flash');
   if (cell.pop) cls.push('pop');
 

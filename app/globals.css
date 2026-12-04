@@ -113,6 +113,19 @@ h1 {
   padding: 14px;
   box-shadow: 0 24px 60px rgba(0, 0, 0, 0.5), inset 0 1px 0 rgba(255, 255, 255, 0.06);
 }
+/* The board alone sets the card's width: the rows around it take whatever
+   width the board gives them, so a longer status line (a best time, a
+   wrong-entry count) can't widen the card when the difficulty changes. The
+   minimum keeps room for the header and status rows when the cells are
+   small (short windows), but never wider than the window. */
+.card {
+  min-width: min(calc(100vw - 24px), 392px);
+}
+.card > .header,
+.card > .numpad,
+.card > .statusbar {
+  contain: inline-size;
+}
 
 /* ---- Header panel ---- */
 .header {
@@ -266,19 +279,41 @@ h1 {
   line-height: 1;
   border: none;
   appearance: none;
-  background: linear-gradient(150deg, #232c4e 0%, #1b2240 100%);
+  /* 40% opaque so the selection bands underneath show through; over the
+     board's #060912 backdrop these blend to #232c4e -> #1b2240. The low
+     opacity lets the band itself be dark, so it barely shows in the gaps
+     between cells while it slides. */
+  background: linear-gradient(150deg, rgba(79, 97, 168, 0.4) 0%, rgba(59, 72, 133, 0.4) 100%);
   /* Inset shadows only — no drop shadow / no transitions, so highlights across
      a whole row+column+box stay cheap. */
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06), inset 0 -2px 3px rgba(0, 0, 0, 0.25);
   touch-action: manipulation;
 }
 @media (hover: hover) {
-  .cell:not(.given):not(.sel):hover {
-    background: linear-gradient(150deg, #2d3760 0%, #232b4d 100%);
+  .cell:not(.given):not(.sel):not(.match):not(.error):hover {
+    background: linear-gradient(150deg, rgba(104, 124, 213, 0.4) 0%, rgba(79, 94, 166, 0.4) 100%);
   }
 }
 .cell:active {
-  background: linear-gradient(150deg, #1c2340 0%, #161c36 100%);
+  background: linear-gradient(150deg, rgba(61, 74, 133, 0.4) 0%, rgba(46, 57, 108, 0.4) 100%);
+}
+/* Cells without a number are a neutral mid grey. 45% opaque, so over the
+   board's backdrop they blend to about #4a4e56 -> #42464e, and the
+   selection bands show through them. Their pencil notes are a paler amber
+   so they stay readable over a band. */
+.cell.empty {
+  background: linear-gradient(150deg, rgba(157, 162, 169, 0.45) 0%, rgba(139, 145, 151, 0.45) 100%);
+}
+@media (hover: hover) {
+  .cell.empty:not(.sel):hover {
+    background: linear-gradient(150deg, rgba(184, 189, 196, 0.45) 0%, rgba(166, 171, 178, 0.45) 100%);
+  }
+}
+.cell.empty:active {
+  background: linear-gradient(150deg, rgba(135, 138, 142, 0.45) 0%, rgba(122, 125, 129, 0.45) 100%);
+}
+.cell.empty .notes {
+  color: #ffd98a;
 }
 .cell:focus-visible {
   outline: none;
@@ -286,12 +321,13 @@ h1 {
 }
 
 /* Row / column / box of the selection: drawn by the sliding bands
-   (SelectionBands) laid over the board, not by the cells themselves. The
-   bands are a plain translucent tint over cell backgrounds; digits, notes,
-   the selected cell and error cells are lifted above them so their colors
-   stay exact. */
+   (SelectionBands) underneath the cells, showing through their translucent
+   backgrounds. The selected and error cells are opaque, so they hide the
+   band. Nothing is layered over the digits: in Safari that made every digit
+   over a band flicker whenever a typed digit animated. */
 .bands {
   position: absolute;
+  z-index: -1;
   inset: 0;
   pointer-events: none;
   opacity: 0;
@@ -307,8 +343,42 @@ h1 {
   transition: transform 0.22s cubic-bezier(0.2, 0.8, 0.2, 1);
 }
 .bands.instant .band { transition: none; }
-.cell.sel, .cell.error { z-index: 1; }
-.cell .num, .cell .notes { position: relative; z-index: 1; }
+
+/* A completed row / column / box: a soft light ring spreads from the placed
+   cell, clipped to the unit (UnitBursts). */
+.bursts {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  pointer-events: none;
+}
+.burst {
+  position: absolute;
+  overflow: hidden;
+  border-radius: 5px;
+}
+.burst-glow {
+  position: absolute;
+  border-radius: 50%;
+  background: radial-gradient(
+    circle,
+    rgba(255, 244, 220, 0.08) 0%,
+    rgba(255, 238, 200, 0.28) 55%,
+    rgba(255, 228, 180, 0.38) 66%,
+    rgba(255, 228, 180, 0) 72%
+  );
+  transform: scale(0);
+  animation: burstExpand 0.42s cubic-bezier(0.2, 0.7, 0.3, 1) forwards;
+}
+@keyframes burstExpand {
+  0%   { transform: scale(0); opacity: 1; }
+  70%  { opacity: 1; }
+  100% { transform: scale(1.15); opacity: 0; }
+}
+@keyframes burstFade {
+  from { opacity: 0.5; }
+  to { opacity: 0; }
+}
 .band-col { flex-direction: column; }
 .band-box {
   flex-wrap: wrap;
@@ -319,7 +389,7 @@ h1 {
   width: var(--cell);
   height: var(--cell);
   border-radius: 5px;
-  background: rgba(130, 150, 255, 0.22);
+  background: #212952;
 }
 .band-row .band-divide { margin-right: 2px; }
 .band-col .band-divide { margin-bottom: 2px; }
@@ -327,19 +397,36 @@ h1 {
   background: linear-gradient(150deg, #4a5aa6 0%, #3c4a8e 100%);
   box-shadow: 0 0 0 2px rgba(255, 77, 109, 0.85), inset 0 1px 0 rgba(255, 255, 255, 0.1);
 }
+/* A selected empty cell keeps its grey (the solid colour the translucent
+   empty background blends to), so only the outline marks it. Solid, so the
+   bands underneath don't tint it. */
+.cell.sel.empty {
+  background: linear-gradient(150deg, #4a4e56 0%, #42464e 100%);
+}
 
-/* The digits. Givens are the light "carved" tone; player values are the
-   accent blue so your board state reads at a glance. */
+/* The digits. Givens are a soft grey-blue "carved" tone; player values are
+   the accent blue so your board state reads at a glance. */
 .cell .num {
-  color: #e8ebf5;
+  color: #b3bad0;
 }
 .cell.value .num {
   color: var(--digit);
 }
-/* Matching digits (same as the selected cell's value) light up bright amber. */
+/* Matching digits (same as the selected cell's value) light up white. */
 .cell.match .num {
-  color: #ffc21a;
-  text-shadow: 0 0 10px rgba(255, 170, 0, 0.85);
+  color: #fff;
+  text-shadow: 0 1px 6px rgba(120, 10, 30, 0.45);
+}
+/* Their cells take the selected difficulty button's background. */
+.cell.match {
+  background: linear-gradient(160deg, #ff5c78, #e63757);
+}
+/* On the pink, the usual pink selection and focus rings vanish: use white. */
+.cell.match.sel {
+  box-shadow: 0 0 0 2px #fff, inset 0 1px 0 rgba(255, 255, 255, 0.25);
+}
+.cell.match:focus-visible {
+  box-shadow: 0 0 0 2px rgba(255, 255, 255, 0.85), inset 0 1px 0 rgba(255, 255, 255, 0.25);
 }
 /* A wrong value: red tint, whether or not "highlight errors" is on the
    moment it lands — the error class is derived from the live solution. */
@@ -788,4 +875,9 @@ h1 {
   }
   .board.dealing .cell { animation: none !important; opacity: 1; }
   .band { transition: none; }
+  .burst-glow {
+    transform: none;
+    background: rgba(255, 238, 200, 0.2);
+    animation: burstFade 0.3s ease forwards;
+  }
 }

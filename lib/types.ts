@@ -67,4 +67,5 @@ export interface Settings {
   highlightErrors: boolean;
   autoErase: boolean;
   undoEnabled: boolean;
+  highlightPeers: boolean; // row / column / box of the selection
 }
