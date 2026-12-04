@@ -1,0 +1,14 @@
+# macOS
+.DS_Store
+
+# Dependencies
+/node_modules
+
+# Next.js
+/.next
+/out
+
+# Misc
+*.tsbuildinfo
+.env*.local
+npm-debug.log*

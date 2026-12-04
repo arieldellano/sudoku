@@ -1,0 +1,575 @@
+'use client';
+
+// The single game hook: owns GameState, the timer, persistence, sound, best
+// times and the win/entrance triggers. Components call its action methods
+// (inputDigit / erase / select / hint / newGame / startCustom) and render its
+// state.
+
+import { useCallback, useEffect, useRef, useState } from 'react';
+import type {
+  BestRecord,
+  BoardConfig,
+  DifficultyName,
+  GameState,
+  PendingRecord,
+} from '@/lib/types';
+import { MAX_HINTS } from '@/lib/types';
+import { DEFAULT_CUSTOM, getConfig } from '@/lib/difficulty';
+import {
+  applyHint,
+  clearTransientFlags,
+  createBlankGame,
+  createGame,
+  eraseCell,
+  setDigit,
+  setNotesMode,
+  setSelection,
+  toggleNote,
+} from '@/lib/game';
+import {
+  getBest,
+  loadCustomConfig,
+  loadGame,
+  loadMuted,
+  loadPlayerName,
+  loadSettings,
+  normalizeName,
+  saveCustomConfig,
+  saveGame,
+  saveMuted,
+  savePlayerName,
+  saveSettings,
+  setBest,
+  setBestName,
+} from '@/lib/persistence';
+import { ensureAudio, setMuted, sound } from '@/lib/sound';
+
+export interface UseGame {
+  state: GameState;
+  custom: BoardConfig;
+  muted: boolean;
+  best: BestRecord | null;
+  isNewBest: boolean;
+  pendingRecord: PendingRecord | null;
+  playerName: string;
+  dealNonce: number;
+  winNonce: number;
+  defaultDifficulty: DifficultyName;
+  highlightErrors: boolean;
+  autoErase: boolean;
+  undoEnabled: boolean;
+  canUndo: boolean;
+  newGame: (difficulty: DifficultyName) => void;
+  startCustom: (givens: number) => void;
+  select: (idx: number | null) => void;
+  inputDigit: (digit: number) => void;
+  noteDigit: (idx: number) => void;
+  eraseSelected: () => void;
+  moveSelection: (dr: number, dc: number) => void;
+  toggleNotesMode: () => void;
+  hint: () => void;
+  undo: () => void;
+  nameRecord: (name: string) => void;
+  skipRecordName: () => void;
+  toggleMute: () => void;
+  setDefaultDifficulty: (difficulty: DifficultyName) => void;
+  setHighlightErrors: (value: boolean) => void;
+  setAutoErase: (value: boolean) => void;
+  setUndoEnabled: (value: boolean) => void;
+  refreshBest: () => void;
+}
+
+// How many moves back undo can reach. Snapshots share their untouched rows with
+// the live grid (copy-on-write), so a deep stack stays cheap.
+const MAX_UNDO = 100;
+
+export function useGame(): UseGame {
+  // The first render is a deterministic blank board: puzzle generation uses
+  // Math.random(), and the server prerender and the client's first pass must
+  // agree. The real board (or a saved game) replaces it on mount, below.
+  const [state, setState] = useState<GameState>(() => createBlankGame('easy', 0));
+  const [custom, setCustom] = useState<BoardConfig>(DEFAULT_CUSTOM);
+  const [muted, setMutedState] = useState(false);
+  const [best, setBestState] = useState<BestRecord | null>(null);
+  const [isNewBest, setIsNewBest] = useState(false);
+  const [pendingRecord, setPendingRecord] = useState<PendingRecord | null>(null);
+  const [playerName, setPlayerNameState] = useState('');
+  const [dealNonce, setDealNonce] = useState(0);
+  const [winNonce, setWinNonce] = useState(0);
+  const [defaultDifficulty, setDefaultDifficultyState] = useState<DifficultyName>('easy');
+  const [highlightErrors, setHighlightErrorsState] = useState(true);
+  const [autoErase, setAutoEraseState] = useState(true);
+  const [undoEnabled, setUndoEnabledState] = useState(true);
+  const [canUndo, setCanUndo] = useState(false);
+
+  // Refs so the stable action callbacks always see the latest values.
+  const stateRef = useRef(state);
+  stateRef.current = state;
+  const customRef = useRef(custom);
+  customRef.current = custom;
+  const mutedRef = useRef(muted);
+  mutedRef.current = muted;
+  const highlightErrorsRef = useRef(highlightErrors);
+  highlightErrorsRef.current = highlightErrors;
+  const autoEraseRef = useRef(autoErase);
+  autoEraseRef.current = autoErase;
+  const defaultDifficultyRef = useRef(defaultDifficulty);
+  defaultDifficultyRef.current = defaultDifficulty;
+  const undoEnabledRef = useRef(undoEnabled);
+  undoEnabledRef.current = undoEnabled;
+  const pendingRecordRef = useRef(pendingRecord);
+  pendingRecordRef.current = pendingRecord;
+  // Undo stack of pre-move snapshots. In-memory only: a reload restores the
+  // board but not its history.
+  const historyRef = useRef<GameState[]>([]);
+  const gameIdRef = useRef(0);
+  const hydratedRef = useRef(false);
+  // Cached restore payload. `undefined` = not attempted yet; read exactly once
+  // so StrictMode's double-mount still restores the real game.
+  const restoredRef = useRef<GameState | null | undefined>(undefined);
+  // Cached initial fresh board, so StrictMode's double-mount doesn't generate
+  // two puzzles (generation is the one thing that costs real time).
+  const freshRef = useRef<GameState | null>(null);
+  const nextGameId = () => (gameIdRef.current += 1);
+
+  const apply = useCallback((next: GameState) => {
+    stateRef.current = next;
+    setState(next);
+  }, []);
+
+  // ---- Undo history ----------------------------------------------------------
+  const pushHistory = useCallback((snapshot: GameState) => {
+    if (!undoEnabledRef.current) return;
+    const stack = historyRef.current;
+    stack.push(snapshot);
+    if (stack.length > MAX_UNDO) stack.shift();
+    setCanUndo(true);
+  }, []);
+
+  const resetHistory = useCallback(() => {
+    historyRef.current = [];
+    setCanUndo(false);
+  }, []);
+
+  const persistSettings = useCallback(() => {
+    saveSettings({
+      defaultDifficulty: defaultDifficultyRef.current,
+      highlightErrors: highlightErrorsRef.current,
+      autoErase: autoEraseRef.current,
+      undoEnabled: undoEnabledRef.current,
+    });
+  }, []);
+
+  // ---- Mount: load prefs, restore a saved game, wire audio unlock ------------
+  useEffect(() => {
+    const m = loadMuted();
+    setMuted(m);
+    setMutedState(m);
+    const c = loadCustomConfig();
+    customRef.current = c;
+    setCustom(c);
+    const settings = loadSettings();
+    setDefaultDifficultyState(settings.defaultDifficulty);
+    defaultDifficultyRef.current = settings.defaultDifficulty;
+    setHighlightErrorsState(settings.highlightErrors);
+    highlightErrorsRef.current = settings.highlightErrors;
+    setAutoEraseState(settings.autoErase);
+    autoEraseRef.current = settings.autoErase;
+    setUndoEnabledState(settings.undoEnabled);
+    undoEnabledRef.current = settings.undoEnabled;
+    setPlayerNameState(loadPlayerName());
+
+    // Only restore a board the player has actually engaged with (a move made).
+    // An untouched board is discarded so the default difficulty applies.
+    if (restoredRef.current === undefined) {
+      const raw = loadGame(nextGameId());
+      restoredRef.current = raw && raw.started ? raw : null;
+    }
+    const restored = restoredRef.current;
+    if (restored) {
+      if (restored.difficulty === 'custom') {
+        const actual: BoardConfig = { givens: restored.givens, label: 'Custom' };
+        customRef.current = actual;
+        setCustom(actual);
+        saveCustomConfig(actual);
+      }
+      apply(restored);
+      setBestState(getBest(restored.difficulty, customRef.current));
+    } else {
+      // No saved game: start a fresh board at the configured default difficulty.
+      if (!freshRef.current) {
+        const dd = settings.defaultDifficulty;
+        freshRef.current = createGame(dd, getConfig(dd, c), nextGameId());
+      }
+      apply(freshRef.current);
+      setBestState(getBest(freshRef.current.difficulty, c));
+      setDealNonce((n: number) => n + 1); // animate the initial board's entrance
+    }
+    hydratedRef.current = true;
+
+    // Keep the audio context awake — every gesture, not once (a backgrounded
+    // tab or the autoplay policy can re-suspend it).
+    const wake = () => ensureAudio();
+    const events: (keyof DocumentEventMap)[] = ['pointerdown', 'touchend', 'keydown'];
+    for (const ev of events) document.addEventListener(ev, wake, { passive: true });
+    const onVis = () => {
+      if (!document.hidden) ensureAudio();
+    };
+    document.addEventListener('visibilitychange', onVis);
+    return () => {
+      for (const ev of events) document.removeEventListener(ev, wake);
+      document.removeEventListener('visibilitychange', onVis);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // ---- Persist on every change (after hydration) ------------------------------
+  // The timer ticks once a second; a write whose only difference from the
+  // previous one is the timer is skipped (it is flushed on pause / unmount /
+  // visibilitychange below), so an idle running board doesn't rewrite storage
+  // every second.
+  const prevPersistRef = useRef<GameState | null>(null);
+  useEffect(() => {
+    if (!hydratedRef.current) return;
+    const pending = restoredRef.current;
+    if (pending) {
+      if (state.gameId !== pending.gameId) return;
+      restoredRef.current = null;
+    }
+    const prev = prevPersistRef.current;
+    prevPersistRef.current = state;
+    const onlyTimerMoved =
+      prev != null &&
+      prev.gameId === state.gameId &&
+      prev.timer !== state.timer &&
+      prev.grid === state.grid &&
+      prev.solution === state.solution &&
+      prev.selection === state.selection &&
+      prev.notesMode === state.notesMode &&
+      prev.lastDigit === state.lastDigit &&
+      prev.errors === state.errors &&
+      prev.hintsUsed === state.hintsUsed &&
+      prev.started === state.started &&
+      prev.won === state.won &&
+      prev.givens === state.givens &&
+      prev.difficulty === state.difficulty;
+    if (onlyTimerMoved) return;
+    saveGame(state);
+  }, [state]);
+
+  // Flush the (possibly stale) timer when the tab goes away, and on unmount.
+  useEffect(() => {
+    const flush = () => {
+      if (hydratedRef.current && stateRef.current) saveGame(stateRef.current);
+    };
+    const onHidden = () => {
+      if (document.hidden) flush();
+    };
+    const onPageHide = () => flush();
+    document.addEventListener('visibilitychange', onHidden);
+    window.addEventListener('pagehide', onPageHide);
+    return () => {
+      document.removeEventListener('visibilitychange', onHidden);
+      window.removeEventListener('pagehide', onPageHide);
+      flush();
+    };
+  }, []);
+
+  // ---- Timer: tick while a started board is in play ----------------------------
+  useEffect(() => {
+    if (!state.started || state.won) return;
+    const id = setInterval(() => {
+      setState((prev: GameState) => {
+        if (prev.won) return prev;
+        const next = { ...prev, timer: Math.min(prev.timer + 1, 5999) };
+        stateRef.current = next;
+        return next;
+      });
+    }, 1000);
+    return () => clearInterval(id);
+  }, [state.started, state.won, state.gameId]);
+
+  // ---- Terminal side-effects: win sound, confetti, best time -------------------
+  const terminalRef = useRef({ gameId: state.gameId, won: state.won });
+  useEffect(() => {
+    const prev = terminalRef.current;
+    const sameGame = prev.gameId === state.gameId;
+    if (sameGame && state.won && !prev.won) {
+      sound.win();
+      setWinNonce((n: number) => n + 1);
+      const prevBest = getBest(state.difficulty, customRef.current);
+      const isNew = prevBest == null || state.timer < prevBest.time;
+      if (isNew) {
+        // Bank the record straight away as anonymous, then ask who set it —
+        // dismissing the prompt loses the name, never the time.
+        setBest(state.difficulty, customRef.current, state.timer);
+        setBestState({ time: state.timer, name: null });
+        setPendingRecord({
+          difficulty: state.difficulty,
+          config: customRef.current,
+          time: state.timer,
+        });
+      } else {
+        setBestState(prevBest);
+      }
+      setIsNewBest(isNew);
+    }
+    terminalRef.current = { gameId: state.gameId, won: state.won };
+  }, [state]);
+
+  // ---- Actions -----------------------------------------------------------------
+  const startBoard = useCallback(
+    (difficulty: DifficultyName, config: BoardConfig, silent = false) => {
+      const next = createGame(difficulty, config, nextGameId());
+      // The generator may deliver fewer clues than requested (a sparse target
+      // stalls). The custom config — and the best-time key it feeds — must
+      // reflect the count the board actually has, not the request.
+      if (difficulty === 'custom' && next.givens !== config.givens) {
+        const actual: BoardConfig = { givens: next.givens, label: 'Custom' };
+        customRef.current = actual;
+        setCustom(actual);
+        saveCustomConfig(actual);
+      }
+      resetHistory(); // undo never reaches back into a previous board
+      apply(next);
+      setBestState(getBest(difficulty, customRef.current));
+      setIsNewBest(false);
+      setDealNonce((n: number) => n + 1);
+      if (!silent) sound.newgame();
+    },
+    [apply, resetHistory]
+  );
+
+  const newGame = useCallback(
+    (difficulty: DifficultyName) => {
+      startBoard(difficulty, getConfig(difficulty, customRef.current));
+    },
+    [startBoard]
+  );
+
+  const startCustom = useCallback(
+    (givens: number) => {
+      const cfg: BoardConfig = { givens, label: 'Custom' };
+      saveCustomConfig(cfg);
+      customRef.current = cfg;
+      setCustom(cfg);
+      startBoard('custom', cfg);
+    },
+    [startBoard]
+  );
+
+  const select = useCallback(
+    (idx: number | null) => {
+      const prev = stateRef.current;
+      if (prev.won || prev.selection === idx) return;
+      apply(setSelection(prev, idx));
+    },
+    [apply]
+  );
+
+  const inputDigit = useCallback(
+    (digit: number) => {
+      const prev = stateRef.current;
+      if (prev.won || digit < 1 || digit > 9 || prev.selection == null) return;
+      const next = setDigit(prev, prev.selection, digit, autoEraseRef.current);
+      if (next === prev) return;
+      pushHistory(prev);
+      apply(next);
+      const cell = next.grid[Math.floor(prev.selection / 9)][prev.selection % 9];
+      if (cell.value === digit && digit !== prev.solution[prev.selection]) sound.wrong();
+      else if (cell.value === digit) sound.place();
+      else sound.note();
+    },
+    [apply, pushHistory]
+  );
+
+  // Right-click / long-press: toggle a pencil note for the last-used digit.
+  // A board that has never placed a digit still has a valid target — fall back
+  // to 1 rather than silently doing nothing (the status bar advertises this
+  // gesture flatly).
+  const noteDigit = useCallback(
+    (idx: number) => {
+      const prev = stateRef.current;
+      if (prev.won) return;
+      const digit = prev.lastDigit >= 1 && prev.lastDigit <= 9 ? prev.lastDigit : 1;
+      const next = toggleNote(prev, idx, digit);
+      if (next === prev) return;
+      pushHistory(prev);
+      apply(next);
+      sound.note();
+    },
+    [apply, pushHistory]
+  );
+
+  const eraseSelected = useCallback(() => {
+    const prev = stateRef.current;
+    if (prev.won || prev.selection == null) return;
+    const next = eraseCell(prev, prev.selection);
+    if (next === prev) return;
+    pushHistory(prev);
+    apply(next);
+    sound.erase();
+  }, [apply, pushHistory]);
+
+  const moveSelection = useCallback(
+    (dr: number, dc: number) => {
+      const prev = stateRef.current;
+      if (prev.won) return;
+      let r = 4;
+      let c = 4;
+      if (prev.selection != null) {
+        r = Math.floor(prev.selection / 9) + dr;
+        c = (prev.selection % 9) + dc;
+      }
+      r = Math.max(0, Math.min(8, r));
+      c = Math.max(0, Math.min(8, c));
+      apply(setSelection(prev, r * 9 + c));
+    },
+    [apply]
+  );
+
+  const toggleNotesMode = useCallback(() => {
+    const prev = stateRef.current;
+    if (prev.won) return;
+    apply(setNotesMode(prev, !prev.notesMode));
+    sound.note();
+  }, [apply]);
+
+  const hint = useCallback(() => {
+    const prev = stateRef.current;
+    if (prev.won || prev.hintsUsed >= MAX_HINTS) return;
+    const next = applyHint(prev, MAX_HINTS - prev.hintsUsed);
+    if (next === prev) return;
+    pushHistory(prev);
+    apply(next);
+    sound.hint();
+  }, [apply, pushHistory]);
+
+  // Step back one move. The clock is deliberately not rewound: undoing a
+  // mistake shouldn't hand back the time it cost.
+  const undo = useCallback(() => {
+    if (!undoEnabledRef.current) return;
+    const stack = historyRef.current;
+    const snapshot = stack.pop();
+    if (!snapshot) return;
+    setCanUndo(stack.length > 0);
+    apply({
+      ...snapshot,
+      grid: clearTransientFlags(snapshot.grid),
+      timer: stateRef.current.timer,
+    });
+    setIsNewBest(false);
+    sound.undo();
+  }, [apply]);
+
+  // ---- New-record naming ---------------------------------------------------------
+  const nameRecord = useCallback((name: string) => {
+    const pending = pendingRecordRef.current;
+    setPendingRecord(null);
+    if (!pending) return;
+    const clean = normalizeName(name);
+    if (!clean) return; // blank submit is the same as skipping
+    if (!setBestName(pending.difficulty, pending.config, pending.time, clean)) return;
+    savePlayerName(clean);
+    setPlayerNameState(clean);
+    // Reflect it in the status bar, unless the record has moved on since.
+    setBestState((prev: BestRecord | null) => (prev && prev.time === pending.time ? { ...prev, name: clean } : prev));
+  }, []);
+
+  const skipRecordName = useCallback(() => setPendingRecord(null), []);
+
+  const toggleMute = useCallback(() => {
+    const nextMuted = !mutedRef.current;
+    mutedRef.current = nextMuted;
+    setMuted(nextMuted);
+    setMutedState(nextMuted);
+    saveMuted(nextMuted);
+    if (!nextMuted) sound.note(); // confirmation blip when unmuting
+  }, []);
+
+  const setDefaultDifficulty = useCallback(
+    (difficulty: DifficultyName) => {
+      defaultDifficultyRef.current = difficulty;
+      setDefaultDifficultyState(difficulty);
+      persistSettings();
+      // If the current board is untouched, switch to the new default right away so
+      // the choice is visible immediately (a started game is left alone).
+      const cur = stateRef.current;
+      if (!cur.started && !cur.won) {
+        startBoard(difficulty, getConfig(difficulty, customRef.current), true);
+      }
+    },
+    [persistSettings, startBoard]
+  );
+
+  const setHighlightErrors = useCallback(
+    (value: boolean) => {
+      highlightErrorsRef.current = value;
+      setHighlightErrorsState(value);
+      persistSettings();
+    },
+    [persistSettings]
+  );
+
+  const setAutoErase = useCallback(
+    (value: boolean) => {
+      autoEraseRef.current = value;
+      setAutoEraseState(value);
+      persistSettings();
+    },
+    [persistSettings]
+  );
+
+  const setUndoEnabled = useCallback(
+    (value: boolean) => {
+      undoEnabledRef.current = value;
+      setUndoEnabledState(value);
+      persistSettings();
+      // Drop the stack when switching off, so re-enabling can't undo across the
+      // moves made while it was disabled.
+      if (!value) resetHistory();
+    },
+    [persistSettings, resetHistory]
+  );
+
+  // Re-read the best time for the current difficulty (e.g. after clearing records).
+  const refreshBest = useCallback(() => {
+    setBestState(getBest(stateRef.current.difficulty, customRef.current));
+    setIsNewBest(false);
+  }, []);
+
+  return {
+    state,
+    custom,
+    muted,
+    best,
+    isNewBest,
+    dealNonce,
+    winNonce,
+    defaultDifficulty,
+    highlightErrors,
+    autoErase,
+    undoEnabled,
+    canUndo,
+    pendingRecord,
+    playerName,
+    newGame,
+    startCustom,
+    select,
+    inputDigit,
+    noteDigit,
+    eraseSelected,
+    moveSelection,
+    toggleNotesMode,
+    hint,
+    undo,
+    nameRecord,
+    skipRecordName,
+    toggleMute,
+    setDefaultDifficulty,
+    setHighlightErrors,
+    setAutoErase,
+    setUndoEnabled,
+    refreshBest,
+  };
+}
