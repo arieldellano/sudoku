@@ -231,6 +231,8 @@ h1 {
    box). The 9c board is 9 cells + 8 thin gaps (16px) + 2 box dividers
    (2 extra margins x 2px) = 9c + 20. */
 .board {
+  position: relative;
+  isolation: isolate;
   display: flex;
   flex-direction: column;
   gap: 2px;
@@ -271,7 +273,7 @@ h1 {
   touch-action: manipulation;
 }
 @media (hover: hover) {
-  .cell:not(.given):not(.sel):not(.peer):hover {
+  .cell:not(.given):not(.sel):hover {
     background: linear-gradient(150deg, #2d3760 0%, #232b4d 100%);
   }
 }
@@ -283,10 +285,44 @@ h1 {
   box-shadow: 0 0 0 2px rgba(255, 92, 120, 0.55), inset 0 1px 0 rgba(255, 255, 255, 0.06);
 }
 
-/* Row / column / box of the selection. */
-.cell.peer {
-  background: linear-gradient(150deg, #3a4785 0%, #303c72 100%);
+/* Row / column / box of the selection: drawn by the sliding bands
+   (SelectionBands) laid over the board, not by the cells themselves. The
+   bands are a plain translucent tint over cell backgrounds; digits, notes,
+   the selected cell and error cells are lifted above them so their colors
+   stay exact. */
+.bands {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 0.15s ease;
 }
+.bands.show { opacity: 1; }
+.band {
+  position: absolute;
+  top: 0;
+  left: 0;
+  display: flex;
+  gap: 2px;
+  transition: transform 0.22s cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+.bands.instant .band { transition: none; }
+.cell.sel, .cell.error { z-index: 1; }
+.cell .num, .cell .notes { position: relative; z-index: 1; }
+.band-col { flex-direction: column; }
+.band-box {
+  flex-wrap: wrap;
+  width: calc(var(--cell) * 3 + 4px);
+}
+.band-tile {
+  flex: none;
+  width: var(--cell);
+  height: var(--cell);
+  border-radius: 5px;
+  background: rgba(130, 150, 255, 0.22);
+}
+.band-row .band-divide { margin-right: 2px; }
+.band-col .band-divide { margin-bottom: 2px; }
 .cell.sel {
   background: linear-gradient(150deg, #4a5aa6 0%, #3c4a8e 100%);
   box-shadow: 0 0 0 2px rgba(255, 77, 109, 0.85), inset 0 1px 0 rgba(255, 255, 255, 0.1);
@@ -751,4 +787,5 @@ h1 {
     animation: none !important;
   }
   .board.dealing .cell { animation: none !important; opacity: 1; }
+  .band { transition: none; }
 }

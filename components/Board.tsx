@@ -2,7 +2,8 @@
 
 // The 9x9 board: nine rows of cells (a 3x3 box divider drawn as a thicker gap
 // at each box edge). One cell is selected at a time; the row, column and box
-// of the selection, plus every matching digit, are highlighted. Exposed to
+// of the selection (SelectionBands, which slide between selections), plus
+// every matching digit, are highlighted. Exposed to
 // assistive tech as a grid — rows and gridcells, with the selected cell
 // marked aria-selected.
 //
@@ -13,6 +14,7 @@ import { useCallback, useMemo, useRef } from 'react';
 import type { GameState } from '@/lib/types';
 import { boxOf } from '@/lib/generator';
 import { Cell } from './Cell';
+import { SelectionBands } from './SelectionBands';
 
 interface BoardProps {
   state: GameState;
@@ -153,6 +155,7 @@ export function Board({
         }
       >
         {rows}
+        <SelectionBands selection={state.selection} cellPx={cellPx} hidden={dealing} />
       </div>
     </div>
   );
