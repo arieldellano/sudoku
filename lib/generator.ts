@@ -118,8 +118,10 @@ export function countSolutions(cells: number[], limit = 2): number {
   return count;
 }
 
-// Fill a full valid grid via backtracking with randomized candidate order —
-// the result is effectively uniformly random among full grids.
+// Fill a full valid grid via backtracking with randomized candidate order.
+// The distribution is not provably uniform (naive row-major backtracking is
+// biased), but it produces valid, varied full grids — plenty for puzzle
+// generation.
 export function generateGrid(): number[] {
   const cells = new Array<number>(81).fill(0);
   const rows = new Array<number>(9).fill(0);

@@ -20,6 +20,7 @@ export function Header({ timer, hintsLeft, onReset, rootRef }: HeaderProps) {
         <span className="sr-only">{`Elapsed time ${mm}:${ss}`}</span>
       </div>
       <button
+        type="button"
         className="reset-btn"
         title="New game (R)"
         aria-label="New game"

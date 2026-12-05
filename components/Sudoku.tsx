@@ -68,6 +68,14 @@ export function Sudoku() {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (anyModalOpen) return;
+      // Structural guard: never play keystrokes made into a text field (the
+      // modals are the only inputs today, but their handler is document-level).
+      const el = e.target as HTMLElement | null;
+      if (
+        el &&
+        (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.isContentEditable)
+      )
+        return;
       if ((e.metaKey || e.ctrlKey) && (e.key === 'z' || e.key === 'Z')) {
         e.preventDefault();
         game.undo();
@@ -146,6 +154,7 @@ export function Sudoku() {
             noteSize={noteSize}
             dealing={dealing}
             highlightPeers={game.highlightPeers}
+            highlightErrors={game.highlightErrors}
             onSelect={game.select}
             onNote={game.noteDigit}
             onDealEnd={endDeal}

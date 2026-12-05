@@ -48,6 +48,16 @@ export function Confetti({ nonce }: { nonce: number }) {
     }
     particlesRef.current = parts;
 
+    // Keep the canvas matched to the viewport if it is resized mid-burst —
+    // particles would otherwise fall on a stale-sized canvas.
+    const onResize = () => {
+      const cv = canvasRef.current;
+      if (!cv) return;
+      cv.width = window.innerWidth;
+      cv.height = window.innerHeight;
+    };
+    window.addEventListener('resize', onResize);
+
     const tick = () => {
       const cv = canvasRef.current;
       if (!cv) return;
@@ -78,6 +88,7 @@ export function Confetti({ nonce }: { nonce: number }) {
       rafRef.current = requestAnimationFrame(tick);
     }
     return () => {
+      window.removeEventListener('resize', onResize);
       cancelAnimationFrame(rafRef.current);
       // The effect owns the loop it started; let a later effect re-start one.
       activeRef.current = false;

@@ -82,7 +82,9 @@ tab is hidden or the page unloads), and restored on load — values, notes,
 givens, the timer, errors, hint count and win status all come back, and an
 in-progress timer resumes. A saved
 game is only restored once it has actually been started (any move made), so
-the default difficulty always applies to a fresh, untouched board.
+the default difficulty always applies to a fresh, untouched board. Undo history
+is in-memory only: a reload restores the board but not its history, so undo is
+unavailable until the next move.
 
 ## Layout
 

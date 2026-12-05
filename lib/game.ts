@@ -214,8 +214,14 @@ export function setNotesMode(state: GameState, on: boolean): GameState {
 }
 
 // Fill one cell with its solution value. The selected cell (if it's empty or
-// wrong) is preferred; otherwise a random unsolved cell is picked.
-export function applyHint(state: GameState, hintsLeft: number): GameState {
+// wrong) is preferred; otherwise a random unsolved cell is picked. With
+// `autoErase`, the filled digit is stripped from peers' pencil notes, exactly
+// as placing the digit by hand does.
+export function applyHint(
+  state: GameState,
+  hintsLeft: number,
+  autoErase: boolean
+): GameState {
   if (state.won || hintsLeft <= 0) return state;
 
   let target = -1;
@@ -238,28 +244,31 @@ export function applyHint(state: GameState, hintsLeft: number): GameState {
   const r = Math.floor(target / 9);
   const c = target % 9;
   const cell = state.grid[r][c];
+  let grid = withCell(state.grid, target, {
+    ...cell,
+    value: state.solution[target],
+    notes: 0,
+    wrong: false,
+    pop: (cell.pop ?? 0) + 1,
+  });
+
+  if (autoErase) {
+    const bit = 1 << (state.solution[target] - 1);
+    for (const p of peersOf(target)) {
+      const pr = Math.floor(p / 9);
+      const pc = p % 9;
+      const peer = grid[pr][pc];
+      if (!peer.given && peer.value === 0 && peer.notes & bit) {
+        grid = withCell(grid, p, { ...peer, notes: peer.notes & ~bit });
+      }
+    }
+  }
+
   return {
     ...state,
-    grid: withCell(state.grid, target, {
-      ...cell,
-      value: state.solution[target],
-      notes: 0,
-      wrong: false,
-      pop: (cell.pop ?? 0) + 1,
-    }),
+    grid,
     hintsUsed: state.hintsUsed + 1,
     started: true,
-    won: isComplete(withCell(state.grid, target, { ...cell, value: state.solution[target], notes: 0, wrong: false }), state.solution),
+    won: isComplete(grid, state.solution),
   };
-}
-
-// Which cells hold a player-placed value that contradicts the solution.
-// Drives the "highlight errors" option — it never touches givens.
-export function errorCells(state: GameState): Set<number> {
-  const out = new Set<number>();
-  for (let i = 0; i < 81; i++) {
-    const cell = state.grid[Math.floor(i / 9)][i % 9];
-    if (!cell.given && cell.value !== 0 && cell.value !== state.solution[i]) out.add(i);
-  }
-  return out;
 }

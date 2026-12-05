@@ -27,6 +27,7 @@ interface BoardProps {
   noteSize: number;
   dealing: boolean;
   highlightPeers: boolean;
+  highlightErrors: boolean;
   onSelect: (idx: number) => void;
   onNote: (idx: number) => void;
   onDealEnd: () => void;
@@ -76,6 +77,7 @@ export function Board({
   noteSize,
   dealing,
   highlightPeers,
+  highlightErrors,
   onSelect,
   onNote,
   onDealEnd,
@@ -99,7 +101,10 @@ export function Board({
       el.querySelector('.num')?.animate(DIGIT_GROW, { duration: 460, easing: 'ease-in-out' });
     });
   }, [bounceNonce]);
-  const pressFired = useRef(false);
+  // Which cell the long-press timer last toggled a note for (-1 = none). The
+  // click and contextmenu that follow a long press check it, so neither
+  // re-fires what the press already did.
+  const pressFiredIdx = useRef(-1);
 
   const cancelPress = useCallback(() => {
     if (pressTimer.current) {
@@ -107,15 +112,17 @@ export function Board({
       pressTimer.current = null;
     }
   }, []);
+  // A press pending at unmount must not fire into a torn-down hook.
+  useEffect(() => cancelPress, [cancelPress]);
 
   const startPress = useCallback(
     (idx: number) => {
       cancelPress();
-      pressFired.current = false;
+      pressFiredIdx.current = -1;
       onDealEnd();
       pressTimer.current = setTimeout(() => {
         pressTimer.current = null;
-        pressFired.current = true;
+        pressFiredIdx.current = idx;
         if (navigator.vibrate) navigator.vibrate(28);
         onNote(idx);
       }, LONG_PRESS_MS);
@@ -125,8 +132,10 @@ export function Board({
 
   const click = useCallback(
     (idx: number) => {
-      if (pressFired.current) {
-        pressFired.current = false;
+      // The click that follows a long press on this cell is swallowed so it
+      // doesn't also select.
+      if (pressFiredIdx.current === idx) {
+        pressFiredIdx.current = -1;
         return;
       }
       onDealEnd();
@@ -139,8 +148,15 @@ export function Board({
     [onDealEnd, onSelect]
   );
 
+  // Right-click (desktop) and contextmenu (also fired by Android Chrome after
+  // a held touch) toggle a note — unless the long-press timer already did for
+  // this cell, in which case a second toggle would cancel the first.
   const note = useCallback(
     (idx: number) => {
+      if (pressFiredIdx.current === idx) {
+        pressFiredIdx.current = -1;
+        return;
+      }
       cancelPress();
       onDealEnd();
       onNote(idx);
@@ -166,7 +182,7 @@ export function Board({
           (Math.floor(sel / 9) === r || sel % 9 === c || boxOf(sel) === boxOf(idx));
         const isMatch = selValue !== 0 && cell.value === selValue;
         const isError =
-          !cell.given && cell.value !== 0 && cell.value !== state.solution[idx];
+          highlightErrors && !cell.given && cell.value !== 0 && cell.value !== state.solution[idx];
         cells.push(
           <Cell
             key={idx}
@@ -197,7 +213,7 @@ export function Board({
       );
     }
     return out;
-  }, [state.grid, state.selection, state.solution, dealing, click, note, startPress, cancelPress]);
+  }, [state.grid, state.selection, state.solution, dealing, highlightErrors, click, note, startPress, cancelPress]);
 
   return (
     <div className="board-container">

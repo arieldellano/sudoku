@@ -13,6 +13,7 @@ import type {
 } from './types';
 import { MAX_NAME_LENGTH } from './types';
 import { DIFFICULTIES, DEFAULT_CUSTOM, clampGivens } from './difficulty';
+import { TIMER_CAP_SEC } from './format';
 
 const SAVE_KEY = 'sudoku.save';
 const CUSTOM_KEY = 'sudoku.custom';
@@ -82,10 +83,13 @@ export function normalizeName(name: string): string | null {
 function parseBest(raw: string | null): BestRecord | null {
   if (!raw) return null;
   const legacy = Number(raw);
-  if (Number.isFinite(legacy)) return { time: legacy, name: null };
+  // A best time is a positive duration; a stored zero/negative is corrupt.
+  if (Number.isFinite(legacy) && legacy > 0) return { time: legacy, name: null };
   try {
     const parsed = JSON.parse(raw);
-    if (!parsed || typeof parsed.t !== 'number' || !Number.isFinite(parsed.t)) return null;
+    // Same positive-duration guard as the legacy branch above.
+    if (!parsed || typeof parsed.t !== 'number' || !Number.isFinite(parsed.t) || parsed.t <= 0)
+      return null;
     return { time: parsed.t, name: typeof parsed.n === 'string' ? normalizeName(parsed.n) : null };
   } catch {
     return null;
@@ -297,13 +301,10 @@ export function loadGame(gameId: number): GameState | null {
   }
   if (!data || data.v !== 1) return null;
 
-  let config: BoardConfig;
   if (data.difficulty === 'custom') {
     if (!data.custom) return null;
-    config = { givens: clampGivens(data.custom.givens), label: 'Custom' };
-  } else {
-    config = DIFFICULTIES[data.difficulty as Exclude<DifficultyName, 'custom'>];
-    if (!config) return null;
+  } else if (!DIFFICULTIES[data.difficulty as Exclude<DifficultyName, 'custom'>]) {
+    return null;
   }
 
   const n = 81;
@@ -336,16 +337,26 @@ export function loadGame(gameId: number): GameState | null {
     grid.push(row);
   }
 
+  // The clue count must describe the board that was saved, not the request:
+  // the generator can deliver fewer clues than asked (lib/generator.ts) and
+  // saveGame stores the actual count. Counting the givens string keeps
+  // state.givens — and the custom best-time key built from it — stable across
+  // reloads, even for boards below CUSTOM_LIMITS.givens.min.
+  let givenCount = 0;
+  for (let i = 0; i < n; i++) {
+    if (data.givens[i] === '1') givenCount++;
+  }
+
   return {
     difficulty: data.difficulty,
-    givens: config.givens,
+    givens: givenCount,
     grid,
     solution,
     selection: null,
     notesMode: !!data.notesMode,
     errors: data.errors | 0,
     hintsUsed: data.hintsUsed | 0,
-    timer: data.timer | 0,
+    timer: Math.max(0, Math.min(TIMER_CAP_SEC, data.timer | 0)),
     started: !!data.started,
     won: !!data.won,
     // Older saves have no lastDigit — default to a real digit so the

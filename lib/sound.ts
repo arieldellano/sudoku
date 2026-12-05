@@ -9,6 +9,9 @@
 let audioCtx: AudioContext | null = null;
 let masterGain: GainNode | null = null;
 let muted = false;
+// Audio failures are droppable at play time, but silent failure is
+// undiagnosable from the outside — warn once per kind in the console.
+const warned = { create: false, tone: false };
 
 type WebkitWindow = Window & { webkitAudioContext?: typeof AudioContext };
 
@@ -17,6 +20,21 @@ export function setMuted(value: boolean): void {
 }
 export function getMuted(): boolean {
   return muted;
+}
+
+// WebKit recovery. Safari can end up with a context that reports 'running'
+// (or the non-spec 'interrupted') yet produces no sound — after backgrounding,
+// tab switches or a device interruption (WebKit bugs 276687, 263627, 276016).
+// resume() alone does not fix the silent-while-running state, because the
+// state never left 'running'; a full suspend→resume cycle does. Safe to call
+// any time: a no-op when no context exists yet.
+export function reviveAudio(): void {
+  const ctx = audioCtx;
+  if (!ctx || ctx.state === 'closed') return;
+  ctx
+    .suspend()
+    .then(() => (ctx.state === 'closed' ? undefined : ctx.resume()))
+    .catch(() => {});
 }
 
 // Create the context if needed and resume it whenever it is not running. Safe to
@@ -33,7 +51,11 @@ export function ensureAudio(): AudioContext | null {
       masterGain = audioCtx.createGain();
       masterGain.gain.value = 0.55;
       masterGain.connect(audioCtx.destination);
-    } catch {
+    } catch (err) {
+      if (!warned.create) {
+        warned.create = true;
+        console.warn('sound: AudioContext creation failed — audio disabled', err);
+      }
       audioCtx = null;
       return null;
     }
@@ -67,18 +89,27 @@ function tone(
   const ctx = ensureAudio();
   if (!ctx || !masterGain) return;
   const t = ctx.currentTime + 0.02 + (delay || 0);
-  const o = ctx.createOscillator();
-  const g = ctx.createGain();
-  o.type = type || 'sine';
-  o.frequency.setValueAtTime(freq, t);
-  if (slideTo) o.frequency.exponentialRampToValueAtTime(slideTo, t + dur);
-  g.gain.setValueAtTime(0.0001, t);
-  g.gain.linearRampToValueAtTime(vol || 0.3, t + 0.012);
-  g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
-  o.connect(g);
-  g.connect(masterGain);
-  o.start(t);
-  o.stop(t + dur + 0.05);
+  try {
+    const o = ctx.createOscillator();
+    const g = ctx.createGain();
+    o.type = type || 'sine';
+    o.frequency.setValueAtTime(freq, t);
+    if (slideTo) o.frequency.exponentialRampToValueAtTime(slideTo, t + dur);
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.linearRampToValueAtTime(vol || 0.3, t + 0.012);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+    o.connect(g);
+    g.connect(masterGain);
+    o.start(t);
+    o.stop(t + dur + 0.05);
+  } catch (err) {
+    // A closed or interrupted context (iOS can suspend one mid-gesture) must
+    // not throw into the caller — the blip is droppable, but say so once.
+    if (!warned.tone) {
+      warned.tone = true;
+      console.warn('sound: tone scheduling failed', err);
+    }
+  }
 }
 
 export const sound = {

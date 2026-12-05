@@ -14,6 +14,7 @@ import type {
   PendingRecord,
 } from '@/lib/types';
 import { MAX_HINTS } from '@/lib/types';
+import { TIMER_CAP_SEC } from '@/lib/format';
 import { DEFAULT_CUSTOM, getConfig } from '@/lib/difficulty';
 import {
   applyHint,
@@ -42,7 +43,7 @@ import {
   setBest,
   setBestName,
 } from '@/lib/persistence';
-import { ensureAudio, setMuted, sound } from '@/lib/sound';
+import { ensureAudio, reviveAudio, setMuted, sound } from '@/lib/sound';
 
 export interface UseGame {
   state: GameState;
@@ -222,7 +223,10 @@ export function useGame(): UseGame {
     const events: (keyof DocumentEventMap)[] = ['pointerdown', 'touchend', 'keydown'];
     for (const ev of events) document.addEventListener(ev, wake, { passive: true });
     const onVis = () => {
-      if (!document.hidden) ensureAudio();
+      // A visibility change is not a user gesture, so it can neither create
+      // nor unlock a context — but it is exactly when WebKit's silent-while-
+      // running state strikes. Revive an existing context instead.
+      if (!document.hidden) reviveAudio();
     };
     document.addEventListener('visibilitychange', onVis);
     return () => {
@@ -241,8 +245,14 @@ export function useGame(): UseGame {
   useEffect(() => {
     if (!hydratedRef.current) return;
     const pending = restoredRef.current;
-    if (pending) {
-      if (state.gameId !== pending.gameId) return;
+    if (pending && state.gameId !== pending.gameId) {
+      // gameId 0 is the untouched blank first render: keep waiting for the
+      // restore to land so this write can't clobber the saved game. Any other
+      // mismatch means the restore was superseded (a board was started) —
+      // drop it and persist normally, rather than wedging saves forever.
+      if (state.gameId === 0) return;
+      restoredRef.current = null;
+    } else if (pending) {
       restoredRef.current = null;
     }
     const prev = prevPersistRef.current;
@@ -285,12 +295,22 @@ export function useGame(): UseGame {
   }, []);
 
   // ---- Timer: tick while a started board is in play ----------------------------
+  // Wall-clock, not tick-count: browsers throttle background-tab intervals to
+  // about a minute, so counting ticks would let a tabbed-out board run slow
+  // (and farm best times). Each tick adds the seconds actually elapsed.
   useEffect(() => {
     if (!state.started || state.won) return;
+    let last = Date.now();
     const id = setInterval(() => {
+      const now = Date.now();
+      const elapsed = Math.floor((now - last) / 1000);
+      if (elapsed <= 0) return;
+      last += elapsed * 1000;
       setState((prev: GameState) => {
-        if (prev.won) return prev;
-        const next = { ...prev, timer: Math.min(prev.timer + 1, 5999) };
+        // At the cap the board is finished timing: return the same state so
+        // nothing re-renders or re-saves every second forever.
+        if (prev.won || prev.timer >= TIMER_CAP_SEC) return prev;
+        const next = { ...prev, timer: Math.min(prev.timer + elapsed, TIMER_CAP_SEC) };
         stateRef.current = next;
         return next;
       });
@@ -306,6 +326,7 @@ export function useGame(): UseGame {
     if (sameGame && state.won && !prev.won) {
       sound.win();
       setWinNonce((n: number) => n + 1);
+      setCanUndo(false); // the board is finished; undo stays disabled until a new game
       const prevBest = getBest(state.difficulty, customRef.current);
       const isNew = prevBest == null || state.timer < prevBest.time;
       if (isNew) {
@@ -470,7 +491,7 @@ export function useGame(): UseGame {
   const hint = useCallback(() => {
     const prev = stateRef.current;
     if (prev.won || prev.hintsUsed >= MAX_HINTS) return;
-    const next = applyHint(prev, MAX_HINTS - prev.hintsUsed);
+    const next = applyHint(prev, MAX_HINTS - prev.hintsUsed, autoEraseRef.current);
     if (next === prev) return;
     pushHistory(prev);
     apply(next);
@@ -478,8 +499,11 @@ export function useGame(): UseGame {
   }, [apply, pushHistory]);
 
   // Step back one move. The clock is deliberately not rewound: undoing a
-  // mistake shouldn't hand back the time it cost.
+  // mistake shouldn't hand back the time it cost. A finished board is final —
+  // every other input is guarded on `won`, and undoing the winning move would
+  // let the same board be "won" twice, replaying the celebration.
   const undo = useCallback(() => {
+    if (stateRef.current.won) return;
     if (!undoEnabledRef.current) return;
     const stack = historyRef.current;
     const snapshot = stack.pop();
