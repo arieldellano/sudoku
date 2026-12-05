@@ -16,10 +16,19 @@ interface CellProps {
   onLongPressCancel: () => void; // touch pointer-up / leave
 }
 
+// The digits a notes bitmask holds, in order — shared by the visual grid and
+// the cell's accessible label, so pencil marks are never a silent blind spot.
+function noteDigits(mask: number): number[] {
+  const out: number[] = [];
+  for (let d = 1; d <= 9; d++) if (mask & (1 << (d - 1))) out.push(d);
+  return out;
+}
+
 // Render the 9 slots of a notes bitmask (1–9, 3x3).
 function Notes({ mask }: { mask: number }) {
+  const noted = noteDigits(mask);
   const slots: (number | 0)[] = [];
-  for (let d = 1; d <= 9; d++) slots.push(mask & (1 << (d - 1)) ? d : 0);
+  for (let d = 1; d <= 9; d++) slots.push(noted.includes(d) ? d : 0);
   return (
     <span className="notes" aria-hidden="true">
       {slots.map((d, i) => (
@@ -58,6 +67,7 @@ function CellImpl({
   let label = 'Empty cell';
   if (cell.given) label = `Given ${cell.value}`;
   else if (cell.value !== 0) label = `Your ${cell.value}${isError ? ', wrong' : ''}`;
+  else if (cell.notes !== 0) label = `Empty cell, notes ${noteDigits(cell.notes).join(' ')}`;
 
   let content: React.ReactNode = null;
   if (cell.value !== 0) {

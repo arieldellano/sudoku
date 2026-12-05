@@ -12,6 +12,7 @@ import type {
   DifficultyName,
   GameState,
   PendingRecord,
+  PendingReplace,
 } from '@/lib/types';
 import { MAX_HINTS } from '@/lib/types';
 import { TIMER_CAP_SEC } from '@/lib/format';
@@ -52,6 +53,7 @@ export interface UseGame {
   best: BestRecord | null;
   isNewBest: boolean;
   pendingRecord: PendingRecord | null;
+  pendingReplace: PendingReplace | null;
   playerName: string;
   dealNonce: number;
   winNonce: number;
@@ -64,6 +66,8 @@ export interface UseGame {
   newGame: (difficulty: DifficultyName) => void;
   chooseDifficulty: (difficulty: DifficultyName) => void;
   startCustom: (givens: number) => void;
+  confirmReplace: () => void;
+  cancelReplace: () => void;
   select: (idx: number | null) => void;
   inputDigit: (digit: number) => void;
   noteDigit: (idx: number) => void;
@@ -97,6 +101,7 @@ export function useGame(): UseGame {
   const [best, setBestState] = useState<BestRecord | null>(null);
   const [isNewBest, setIsNewBest] = useState(false);
   const [pendingRecord, setPendingRecord] = useState<PendingRecord | null>(null);
+  const [pendingReplace, setPendingReplace] = useState<PendingReplace | null>(null);
   const [playerName, setPlayerNameState] = useState('');
   const [dealNonce, setDealNonce] = useState(0);
   const [winNonce, setWinNonce] = useState(0);
@@ -126,6 +131,8 @@ export function useGame(): UseGame {
   highlightPeersRef.current = highlightPeers;
   const pendingRecordRef = useRef(pendingRecord);
   pendingRecordRef.current = pendingRecord;
+  const pendingReplaceRef = useRef(pendingReplace);
+  pendingReplaceRef.current = pendingReplace;
   // Undo stack of pre-move snapshots. In-memory only: a reload restores the
   // board but not its history.
   const historyRef = useRef<GameState[]>([]);
@@ -383,22 +390,38 @@ export function useGame(): UseGame {
     [persistSettings]
   );
 
+  // A board with moves on it is worth protecting: every path that replaces it
+  // (R / ↻, the difficulty bar, a custom puzzle) asks first, and the
+  // confirmation replays the same side effects the ungated path has.
+  const boardInPlay = useCallback(
+    () => stateRef.current.started && !stateRef.current.won,
+    []
+  );
+
   const newGame = useCallback(
     (difficulty: DifficultyName) => {
+      if (boardInPlay()) {
+        setPendingReplace({ kind: 'restart', difficulty });
+        return;
+      }
       startBoard(difficulty, getConfig(difficulty, customRef.current));
     },
-    [startBoard]
+    [boardInPlay, startBoard]
   );
 
   const chooseDifficulty = useCallback(
     (difficulty: DifficultyName) => {
+      if (boardInPlay()) {
+        setPendingReplace({ kind: 'switch', difficulty });
+        return;
+      }
       rememberDifficulty(difficulty);
       newGame(difficulty);
     },
-    [rememberDifficulty, newGame]
+    [boardInPlay, rememberDifficulty, newGame]
   );
 
-  const startCustom = useCallback(
+  const startCustomGame = useCallback(
     (givens: number) => {
       const cfg: BoardConfig = { givens, label: 'Custom' };
       saveCustomConfig(cfg);
@@ -409,6 +432,35 @@ export function useGame(): UseGame {
     },
     [rememberDifficulty, startBoard]
   );
+
+  const startCustom = useCallback(
+    (givens: number) => {
+      if (boardInPlay()) {
+        setPendingReplace({ kind: 'custom', givens });
+        return;
+      }
+      startCustomGame(givens);
+    },
+    [boardInPlay, startCustomGame]
+  );
+
+  // The confirmation dialog's two exits. Confirming replays the pending
+  // action exactly as if it had been called on a board that wasn't in play.
+  const confirmReplace = useCallback(() => {
+    const pending = pendingReplaceRef.current;
+    setPendingReplace(null);
+    if (!pending) return;
+    if (pending.kind === 'custom') {
+      startCustomGame(pending.givens);
+      return;
+    }
+    // 'switch' remembers the picked difficulty; 'restart' deliberately does
+    // not (restarting isn't picking).
+    if (pending.kind === 'switch') rememberDifficulty(pending.difficulty);
+    startBoard(pending.difficulty, getConfig(pending.difficulty, customRef.current));
+  }, [rememberDifficulty, startBoard, startCustomGame]);
+
+  const cancelReplace = useCallback(() => setPendingReplace(null), []);
 
   const select = useCallback(
     (idx: number | null) => {
@@ -618,10 +670,13 @@ export function useGame(): UseGame {
     highlightPeers,
     canUndo,
     pendingRecord,
+    pendingReplace,
     playerName,
     newGame,
     chooseDifficulty,
     startCustom,
+    confirmReplace,
+    cancelReplace,
     select,
     inputDigit,
     noteDigit,

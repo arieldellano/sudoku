@@ -18,6 +18,7 @@ npm run build    # production build
 npm run start    # serve the production build
 npm run typecheck
 npm run lint     # ESLint (flat config, next/core-web-vitals + next/typescript)
+npm test         # Vitest — unit tests for the pure game logic in lib/
 ```
 
 ## Difficulties
@@ -72,7 +73,10 @@ Settings persist in `localStorage`.
   value — the selected cell first if it's empty or wrong.
 - **Undo** (↩️, or Ctrl/⌘+Z) takes back the last move; the clock is not
   rewound — undoing a mistake shouldn't hand back the time it cost.
-- **R** starts a new board at the current difficulty.
+- **R** starts a new board at the current difficulty. Replacing a board that
+  is in progress — R, the ↻ button, the difficulty bar, or starting a custom
+  puzzle — asks first; **Keep playing**, Escape, or a click outside keeps the
+  current game. (A finished or untouched board is replaced without asking.)
 
 ## Saved games (survive reloads)
 
@@ -111,6 +115,7 @@ framework-free TypeScript in `lib/`.
 | `components/Header.tsx`, `SevenSeg.tsx` | Header LED timer + hints, seven-segment display.            |
 | `components/DifficultyBar.tsx`, `StatusBar.tsx` | Difficulty control, status bar.                          |
 | `components/CustomModal.tsx`| The custom-givens dialog.                                                  |
+| `components/ConfirmModal.tsx`| The "lose this board?" confirmation.                                     |
 | `components/OptionsModal.tsx` | Options + records.                                                       |
 | `components/RecordModal.tsx`| The new-record dialog that asks who set it.                                |
 | `components/Confetti.tsx`   | Win confetti canvas.                                                       |

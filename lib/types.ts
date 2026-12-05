@@ -62,6 +62,16 @@ export interface PendingRecord {
   time: number;
 }
 
+// A board-replacing action held back for confirmation while a game is in
+// progress: 'restart' (R / the ↻ button) keeps the current difficulty without
+// making it the remembered default, 'switch' (the difficulty bar) remembers
+// the choice, and 'custom' starts the custom puzzle. Each confirms with the
+// same side effects its ungated path has.
+export type PendingReplace =
+  | { kind: 'restart'; difficulty: DifficultyName }
+  | { kind: 'switch'; difficulty: DifficultyName }
+  | { kind: 'custom'; givens: number };
+
 export interface Settings {
   defaultDifficulty: DifficultyName;
   highlightErrors: boolean;

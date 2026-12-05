@@ -8,10 +8,12 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import type { DifficultyName } from '@/lib/types';
 import { MAX_HINTS } from '@/lib/types';
 import { formatTime } from '@/lib/format';
+import { DIFFICULTIES } from '@/lib/difficulty';
 import { useGame } from '@/hooks/useGame';
 import { useBoardMetrics } from '@/hooks/useBoardMetrics';
 import { Board } from './Board';
 import { Confetti } from './Confetti';
+import { ConfirmModal } from './ConfirmModal';
 import { CustomModal } from './CustomModal';
 import { DifficultyBar } from './DifficultyBar';
 import { Header } from './Header';
@@ -61,10 +63,17 @@ export function Sudoku() {
   }, [game.dealNonce]);
   const endDeal = useCallback(() => setDealing(false), []);
 
+  // The hook returns a fresh object every render; the keyboard handler reads
+  // it through a ref so the document listener is attached once per modal
+  // change instead of once per render (the timer ticks every second).
+  const gameRef = useRef(game);
+  gameRef.current = game;
+
+  const anyModalOpen =
+    modalOpen || optionsOpen || game.pendingRecord !== null || game.pendingReplace !== null;
   // Keyboard: digits place, 0/Backspace/Delete erases, arrows move the
   // selection, N toggles notes mode, H hints, R restarts, Ctrl/⌘+Z undoes
   // (all ignored while a modal is up — otherwise typing a name would play).
-  const anyModalOpen = modalOpen || optionsOpen || game.pendingRecord !== null;
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (anyModalOpen) return;
@@ -76,40 +85,41 @@ export function Sudoku() {
         (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.isContentEditable)
       )
         return;
+      const g = gameRef.current;
       if ((e.metaKey || e.ctrlKey) && (e.key === 'z' || e.key === 'Z')) {
         e.preventDefault();
-        game.undo();
+        g.undo();
         return;
       }
       if (e.metaKey || e.ctrlKey) return;
       const k = e.key;
       if (k >= '1' && k <= '9') {
-        game.inputDigit(Number(k));
+        g.inputDigit(Number(k));
       } else if (k === '0' || k === 'Backspace' || k === 'Delete') {
-        game.eraseSelected();
+        g.eraseSelected();
       } else if (k === 'ArrowUp') {
         e.preventDefault();
-        game.moveSelection(-1, 0);
+        g.moveSelection(-1, 0);
       } else if (k === 'ArrowDown') {
         e.preventDefault();
-        game.moveSelection(1, 0);
+        g.moveSelection(1, 0);
       } else if (k === 'ArrowLeft') {
         e.preventDefault();
-        game.moveSelection(0, -1);
+        g.moveSelection(0, -1);
       } else if (k === 'ArrowRight') {
         e.preventDefault();
-        game.moveSelection(0, 1);
+        g.moveSelection(0, 1);
       } else if (k === 'n' || k === 'N') {
-        game.toggleNotesMode();
+        g.toggleNotesMode();
       } else if (k === 'h' || k === 'H') {
-        game.hint();
+        g.hint();
       } else if (k === 'r' || k === 'R') {
-        game.newGame(state.difficulty);
+        g.newGame(g.state.difficulty);
       }
     };
     document.addEventListener('keydown', onKey);
     return () => document.removeEventListener('keydown', onKey);
-  }, [game, state.difficulty, anyModalOpen]);
+  }, [anyModalOpen]);
 
   let statusText: string;
   let statusClass: '' | 'win';
@@ -128,6 +138,25 @@ export function Sudoku() {
   }
 
   const onSelect = useCallback((d: DifficultyName) => game.chooseDifficulty(d), [game]);
+
+  // The confirm dialog's copy, per pending board-replacing action.
+  const replace = game.pendingReplace;
+  let confirmMessage = '';
+  let confirmLabel = 'New game';
+  let confirmTitle = 'New Game';
+  if (replace?.kind === 'custom') {
+    confirmTitle = 'Custom Puzzle';
+    confirmLabel = 'Start custom';
+    confirmMessage = `Start a custom puzzle with ${replace.givens} givens? The game in progress will be lost.`;
+  } else if (replace?.kind === 'switch') {
+    const label =
+      replace.difficulty === 'custom'
+        ? `custom (${game.custom.givens} givens)`
+        : DIFFICULTIES[replace.difficulty].label;
+    confirmMessage = `Switch to ${label}? The game in progress will be lost.`;
+  } else if (replace) {
+    confirmMessage = 'Start a new board? The game in progress will be lost.';
+  }
 
   return (
     <>
@@ -217,6 +246,14 @@ export function Sudoku() {
         initialName={game.playerName}
         onSubmit={game.nameRecord}
         onSkip={game.skipRecordName}
+      />
+      <ConfirmModal
+        open={replace !== null}
+        title={confirmTitle}
+        message={confirmMessage}
+        confirmLabel={confirmLabel}
+        onConfirm={game.confirmReplace}
+        onCancel={game.cancelReplace}
       />
     </>
   );

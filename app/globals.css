@@ -683,6 +683,15 @@ h1 {
   text-align: center;
   margin: 4px 0 16px;
 }
+/* Body copy of the confirm dialog: the one place a plain sentence sits in a
+   modal, styled like the option labels around it. */
+.confirm-message {
+  color: #cdd4ea;
+  font-size: 0.92rem;
+  font-weight: 600;
+  line-height: 1.5;
+  margin: -4px 0 18px;
+}
 .modal-actions { display: flex; gap: 10px; }
 .modal-actions button {
   flex: 1;
